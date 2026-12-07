@@ -30,7 +30,7 @@ so others in the community can benefit from the same fixes.
 | PR  | Description                              | Category       |
 |-----|------------------------------------------|----------------|
 | 311 | Fix handling small files                 | Bug fix        |
-| 222 | Fix multiple worktrees (use common dir)  | Bug fix        |
+| 334 | Fix linked worktrees (keys in common dir) | Bug fix       |
 | 180 | Merge driver for secret files            | Feature        |
 | 210 | Don't encrypt empty files (supersedes #162) | Bug fix     |
 
@@ -69,7 +69,7 @@ order affects the resulting tree and conflict behavior. Maintain deliberately.
 ```
 # Order matters: PRs are merged top-to-bottom.
 311  # Fix handling small files (data integrity bug)
-222  # Fix multiple worktrees (use common git dir)
+334  # Fix linked worktrees (keys in --git-common-dir, same path as upstream)
 180  # Merge driver for secret files
 210  # Don't encrypt empty files (supersedes #162)
 ```
@@ -148,8 +148,8 @@ Takes the binary path as an argument (defaults to `./git-crypt`).
 
 - **PR #311 (small files):** Create a 1-byte secret file, run the full
   encrypt/lock/unlock cycle, verify content survives.
-- **PR #222 (worktrees):** Create a git worktree, run `git-crypt unlock` in
-  the worktree, verify it works independently of the main tree.
+- **PR #334 (worktrees):** Create a git worktree in an unlocked repo, verify
+  it checks out decrypted, then lock/unlock inside the worktree.
 - **PR #180 (merge driver):** Create two branches that modify the same secret
   file, merge them, verify git-crypt's merge driver is invoked and produces
   a valid result.

@@ -11,11 +11,20 @@
 # Usage:
 #   ./scripts/smoke-test.sh                    # test ./git-crypt (default)
 #   ./scripts/smoke-test.sh ./build/git-crypt  # test a specific binary
+#
+# Set GIT_CRYPT_UPSTREAM to an upstream git-crypt binary (for example the
+# distribution package, /usr/bin/git-crypt) to also test switching between it
+# and this build in the same repository.
 
 set -euo pipefail
 
 # Prevent git context from leaking in from the caller (e.g. build worktree)
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES 2>/dev/null || true
+
+# Ignore the caller's git config (diff.external, aliases, hooks paths, ...).
+# Tests set their own repo-local identity.
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
 
 GIT_CRYPT="${1:-./git-crypt}"
 
@@ -135,16 +144,18 @@ test_version() {
     pass "version: $output"
 }
 
-# Test 2: Init — creates .git/git-crypt
+# Test 2: Init — creates .git/git-crypt, the same path upstream git-crypt uses
 test_init() {
     local dir
     dir="$(make_repo "init-test")"
 
     (cd "$dir" && "$GIT_CRYPT" init) || fail "init" "exit code $?"
 
-    # PR #222 moves internal state to .git/common/git-crypt
-    if [ ! -d "$dir/.git/common/git-crypt" ] && [ ! -d "$dir/.git/git-crypt" ]; then
-        fail "init" "git-crypt internal state directory not created"
+    if [ ! -f "$dir/.git/git-crypt/keys/default" ]; then
+        fail "init" "key not created at .git/git-crypt/keys/default"
+    fi
+    if [ -e "$dir/.git/common" ]; then
+        fail "init" ".git/common created (v0.8.0-narrowin layout)"
     fi
     pass "init"
 }
@@ -282,38 +293,45 @@ test_pr311_small_files() {
     pass "PR#311 small files (1-byte file survives lock/unlock)"
 }
 
-# PR #222: Worktrees — lock/unlock works independently in a git worktree
-test_pr222_worktrees() {
+# PR #334: Worktrees — a new worktree checks out decrypted, and lock/unlock
+# work inside it
+test_pr334_worktrees() {
     local dir
-    dir="$(make_encrypted_repo "pr222-test")"
+    dir="$(make_encrypted_repo "pr334-test")"
     local content="Worktree secret content."
 
     setup_secret_and_key "$dir" "$content"
 
-    # Create a worktree from HEAD
-    local wt_dir="$TMPDIR_BASE/pr222-worktree"
-    git -C "$dir" worktree add -q "$wt_dir" HEAD
+    # git worktree add runs the smudge filter; it must find the shared key
+    local wt_dir="$TMPDIR_BASE/pr334-worktree"
+    git -C "$dir" worktree add -q "$wt_dir" HEAD \
+        || fail "PR#334 worktrees" "git worktree add failed"
 
-    # Lock and unlock within the worktree independently
-    (cd "$wt_dir" && "$GIT_CRYPT" lock) || fail "PR#222 worktrees" "lock in worktree failed"
+    local wc
+    wc="$(cat "$wt_dir/secret.txt")"
+    if [ "$wc" != "$content" ]; then
+        fail "PR#334 worktrees" "new worktree not decrypted: got '$wc'"
+    fi
+
+    (cd "$wt_dir" && "$GIT_CRYPT" lock) || fail "PR#334 worktrees" "lock in worktree failed"
 
     local locked_len
     locked_len="$(wc -c < "$wt_dir/secret.txt" | tr -d '[:space:]')"
     if [ "$locked_len" -le "${#content}" ]; then
-        fail "PR#222 worktrees" "file size $locked_len after lock — not encrypted"
+        fail "PR#334 worktrees" "file size $locked_len after lock — not encrypted"
     fi
 
-    (cd "$wt_dir" && "$GIT_CRYPT" unlock "$TMPDIR_BASE/test.key") || fail "PR#222 worktrees" "unlock in worktree failed"
+    (cd "$wt_dir" && "$GIT_CRYPT" unlock "$TMPDIR_BASE/test.key") || fail "PR#334 worktrees" "unlock in worktree failed"
 
     wc="$(cat "$wt_dir/secret.txt")"
     if [ "$wc" != "$content" ]; then
-        fail "PR#222 worktrees" "content mismatch in worktree: got '$wc'"
+        fail "PR#334 worktrees" "content mismatch in worktree: got '$wc'"
     fi
 
     # Clean up worktree
     git -C "$dir" worktree remove "$wt_dir" 2>/dev/null || rm -rf "$wt_dir"
 
-    pass "PR#222 worktrees (lock/unlock works in git worktree)"
+    pass "PR#334 worktrees (new worktree decrypted, lock/unlock in worktree)"
 }
 
 # PR #180: Merge driver — merging branches with secret file changes
@@ -552,13 +570,160 @@ test_empty_files_old_keys_stash_merge() {
     pass "old-key empty files (stash/create and merge --autostash succeed)"
 }
 
+# ── Upgrade and migration tests ──────────────────────────────────────────────
+
+# v0.8.0-narrowin kept keys in .git/common/git-crypt. The first git-crypt run
+# must move them to .git/git-crypt, where upstream git-crypt looks too.
+test_migrate_narrowin_state_dir() {
+    local dir
+    dir="$(make_encrypted_repo "migrate-narrowin-test")"
+    local content="Migrated secret."
+
+    setup_secret_and_key "$dir" "$content"
+
+    mkdir -p "$dir/.git/common"
+    mv "$dir/.git/git-crypt" "$dir/.git/common/git-crypt"
+
+    printf ' changed' >> "$dir/secret.txt"
+    git -C "$dir" commit -q -a -m "change after upgrade" \
+        || fail "migrate v0.8.0-narrowin keys" "commit failed with keys in .git/common/git-crypt"
+
+    if [ ! -f "$dir/.git/git-crypt/keys/default" ]; then
+        fail "migrate v0.8.0-narrowin keys" "key not moved to .git/git-crypt/keys/default"
+    fi
+    if [ -e "$dir/.git/common" ]; then
+        fail "migrate v0.8.0-narrowin keys" ".git/common left behind"
+    fi
+
+    (cd "$dir" && "$GIT_CRYPT" lock) || fail "migrate v0.8.0-narrowin keys" "lock failed"
+    if [ -e "$dir/.git/git-crypt/keys/default" ]; then
+        fail "migrate v0.8.0-narrowin keys" "lock left the key on disk"
+    fi
+    (cd "$dir" && "$GIT_CRYPT" unlock "$TMPDIR_BASE/test.key") || fail "migrate v0.8.0-narrowin keys" "unlock failed"
+
+    local wc
+    wc="$(cat "$dir/secret.txt")"
+    if [ "$wc" != "$content changed" ]; then
+        fail "migrate v0.8.0-narrowin keys" "content mismatch after lock/unlock: got '$wc'"
+    fi
+    pass "migrate v0.8.0-narrowin keys (.git/common/git-crypt -> .git/git-crypt)"
+}
+
+# Keys in both locations: move missing keys, drop identical duplicates, keep
+# differing keys untouched.
+test_migrate_both_state_dirs() {
+    local dir
+    dir="$(make_encrypted_repo "migrate-both-test")"
+
+    setup_secret_and_key "$dir" "Both locations secret."
+
+    local legacy_keys="$dir/.git/common/git-crypt/keys"
+    local keys="$dir/.git/git-crypt/keys"
+    mkdir -p "$legacy_keys"
+    cp "$keys/default" "$legacy_keys/default"
+    dd if=/dev/urandom of="$TMPDIR_BASE/other.key" bs=64 count=1 2>/dev/null
+    cp "$TMPDIR_BASE/other.key" "$legacy_keys/other"
+
+    printf ' changed' >> "$dir/secret.txt"
+    git -C "$dir" commit -q -a -m "change with keys in both locations" \
+        || fail "migrate both locations" "commit failed"
+
+    if ! cmp -s "$TMPDIR_BASE/other.key" "$keys/other"; then
+        fail "migrate both locations" "missing key not moved intact"
+    fi
+    if [ -e "$dir/.git/common" ]; then
+        fail "migrate both locations" ".git/common left behind after identical duplicate"
+    fi
+
+    # A differing key with the same name must not be deleted or used
+    cp "$keys/default" "$TMPDIR_BASE/default.before"
+    mkdir -p "$legacy_keys"
+    dd if=/dev/urandom of="$legacy_keys/default" bs=64 count=1 2>/dev/null
+
+    printf ' again' >> "$dir/secret.txt"
+    git -C "$dir" commit -q -a -m "change with differing legacy key" \
+        || fail "migrate both locations" "commit failed with differing legacy key"
+
+    if [ ! -f "$legacy_keys/default" ]; then
+        fail "migrate both locations" "differing legacy key was deleted"
+    fi
+    if ! cmp -s "$TMPDIR_BASE/default.before" "$keys/default"; then
+        fail "migrate both locations" "standard key was overwritten"
+    fi
+    pass "migrate both locations (missing moved, duplicate dropped, differing kept)"
+}
+
+# Switch between an upstream git-crypt and this build in one repository, the
+# way a user does after installing this fork ahead of the distribution package
+# in PATH. Filters are configured with the bare name "git-crypt", so whichever
+# binary comes first in PATH runs them.
+test_switch_from_upstream() {
+    if [ -z "${GIT_CRYPT_UPSTREAM:-}" ]; then
+        echo "  SKIP: switch from upstream (set GIT_CRYPT_UPSTREAM to an upstream binary)"
+        return 0
+    fi
+
+    local up_bin="$TMPDIR_BASE/upstream-bin"
+    local fork_bin="$TMPDIR_BASE/fork-bin"
+    mkdir -p "$up_bin" "$fork_bin"
+    ln -s "$GIT_CRYPT_UPSTREAM" "$up_bin/git-crypt"
+    ln -s "$GIT_CRYPT" "$fork_bin/git-crypt"
+
+    local dir
+    dir="$(make_repo "switch-upstream-test")"
+    local content="Upstream secret."
+    local key="$TMPDIR_BASE/upstream.key"
+
+    (cd "$dir" && PATH="$up_bin:$PATH" git-crypt init >/dev/null) \
+        || fail "switch from upstream" "upstream init failed"
+    printf 'secret.* filter=git-crypt diff=git-crypt\n' > "$dir/.gitattributes"
+    printf '%s' "$content" > "$dir/secret.txt"
+    PATH="$up_bin:$PATH" git -C "$dir" add .gitattributes secret.txt
+    PATH="$up_bin:$PATH" git -C "$dir" commit -q -m "set up with upstream"
+    (cd "$dir" && PATH="$up_bin:$PATH" git-crypt export-key "$key")
+
+    # Now this build comes first in PATH
+    printf ' changed' >> "$dir/secret.txt"
+    PATH="$fork_bin:$PATH" git -C "$dir" commit -q -a -m "change with fork" \
+        || fail "switch from upstream" "commit with fork failed on upstream-unlocked repo"
+
+    local wt_dir="$TMPDIR_BASE/switch-upstream-worktree"
+    PATH="$fork_bin:$PATH" git -C "$dir" worktree add -q "$wt_dir" HEAD \
+        || fail "switch from upstream" "git worktree add failed"
+    if [ "$(cat "$wt_dir/secret.txt")" != "$content changed" ]; then
+        fail "switch from upstream" "new worktree not decrypted"
+    fi
+    git -C "$dir" worktree remove --force "$wt_dir"
+
+    (cd "$dir" && PATH="$fork_bin:$PATH" git-crypt lock) \
+        || fail "switch from upstream" "fork lock failed on upstream-unlocked repo"
+    (cd "$dir" && PATH="$fork_bin:$PATH" git-crypt unlock "$key") \
+        || fail "switch from upstream" "fork unlock failed"
+
+    # And back: upstream must still find the key the fork wrote
+    (cd "$dir" && PATH="$up_bin:$PATH" git-crypt lock) \
+        || fail "switch from upstream" "upstream lock failed after fork unlock"
+    case "$(head -c 10 "$dir/secret.txt" | xxd -p)" in
+        00474954435259505400*) ;;
+        *) fail "switch from upstream" "secret.txt not encrypted after upstream lock" ;;
+    esac
+
+    pass "switch from upstream ($("$GIT_CRYPT_UPSTREAM" --version 2>&1) <-> this build)"
+}
+
 test_pr311_small_files
-test_pr222_worktrees
+test_pr334_worktrees
 test_pr180_merge_driver
 test_diff_driver
 test_pr210_empty_files
 test_empty_files_old_keys
 test_empty_files_old_keys_stash_merge
+
+echo "==> Upgrade and migration tests"
+
+test_migrate_narrowin_state_dir
+test_migrate_both_state_dirs
+test_switch_from_upstream
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
