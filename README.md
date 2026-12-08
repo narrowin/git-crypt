@@ -25,10 +25,22 @@ curl -L -o ~/.local/bin/git-crypt https://github.com/narrowin/git-crypt/releases
 # Linux (amd64)
 curl -L -o ~/.local/bin/git-crypt https://github.com/narrowin/git-crypt/releases/download/v0.8.0-narrowin.2/git-crypt-linux-amd64
 
+# Linux (arm64)
+curl -L -o ~/.local/bin/git-crypt https://github.com/narrowin/git-crypt/releases/download/v0.8.0-narrowin.2/git-crypt-linux-arm64
+
 chmod +x ~/.local/bin/git-crypt
 ~/.local/bin/git-crypt --version
 # git-crypt 0.8.0-narrowin.2
 ```
+
+The binaries link OpenSSL 3 dynamically:
+
+- **macOS:** needs macOS 14 or newer and Homebrew's OpenSSL (`brew install openssl@3`).
+- **Linux:** built on Ubuntu 22.04, so it runs on Ubuntu 22.04, Debian 12 and
+  newer. Needs `libcrypto.so.3` (`libssl3` on Debian/Ubuntu), which most
+  systems already have.
+
+`SHA256SUMS` on the release page lists the checksums.
 
 Or build from source:
 
@@ -47,6 +59,22 @@ The build script checks for these and prints install hints if anything is missin
 To also test switching between an upstream binary and this build, point
 `GIT_CRYPT_UPSTREAM` at it, for example
 `GIT_CRYPT_UPSTREAM=/usr/bin/git-crypt ./scripts/build-internal.sh`.
+
+### Releasing
+
+Release binaries are built by GitHub Actions
+(`.github/workflows/release.yml`), which runs `scripts/build-internal.sh` and
+its smoke tests on Linux amd64, Linux arm64 and macOS arm64. The same workflow
+runs on every pull request, without uploading anything.
+
+1. Bump `FORK_SUFFIX` in `scripts/build-internal.sh` (for example
+   `narrowin.3`) and the version in the download links above, and merge.
+2. Publish a GitHub release tagged `v<upstream version>-<suffix>`, for example
+   `v0.8.0-narrowin.3`, targeting `master`.
+3. The workflow checks that the binaries report the tag's version and
+   attaches them, plus `SHA256SUMS`, to the release. If a build or test fails,
+   nothing is uploaded. Rerun it from the Actions tab, or with
+   `gh workflow run release.yml -f tag=<tag>` after fixing.
 
 ### Switching from upstream git-crypt
 
