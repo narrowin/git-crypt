@@ -60,6 +60,12 @@ trap cleanup EXIT
 echo "==> Checking dependencies..."
 
 OS="$(uname -s)"
+
+# MSYS2/MinGW builds produce git-crypt.exe
+EXE=""
+case "$OS" in
+    MINGW*|MSYS*) EXE=".exe" ;;
+esac
 MISSING=""
 
 # Git
@@ -350,7 +356,7 @@ if [ ! -f "$SCRIPT_DIR/smoke-test.sh" ]; then
 fi
 
 # Run from / to prevent git context leaking from the build worktree
-if ! (cd / && bash "$SCRIPT_DIR/smoke-test.sh" "$WORKTREE_DIR/git-crypt"); then
+if ! (cd / && bash "$SCRIPT_DIR/smoke-test.sh" "$WORKTREE_DIR/git-crypt$EXE"); then
     echo "" >&2
     echo "error: smoke tests failed — not proceeding" >&2
     exit 1
@@ -360,9 +366,9 @@ echo "    smoke tests passed"
 
 # ── Step 8: Copy binary out ──────────────────────────────────────────────────
 
-echo "==> Copying binary to $REPO_ROOT/git-crypt..."
-cp "$WORKTREE_DIR/git-crypt" "$REPO_ROOT/git-crypt"
-chmod +x "$REPO_ROOT/git-crypt"
+echo "==> Copying binary to $REPO_ROOT/git-crypt$EXE..."
+cp "$WORKTREE_DIR/git-crypt$EXE" "$REPO_ROOT/git-crypt$EXE"
+chmod +x "$REPO_ROOT/git-crypt$EXE"
 
 # ── Step 9: Clean up (handled by trap) ────────────────────────────────────────
 
@@ -375,7 +381,7 @@ if [ -n "$TAG_NAME" ]; then
 fi
 
 echo ""
-echo "==> Done. Binary at: $REPO_ROOT/git-crypt"
+echo "==> Done. Binary at: $REPO_ROOT/git-crypt$EXE"
 echo "    Build provenance:"
 echo "    upstream/master: $UPSTREAM_SHA"
 echo "$PR_LOG"
