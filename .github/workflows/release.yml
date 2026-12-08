@@ -102,7 +102,7 @@ jobs:
           fi
           if [ "$RUNNER_OS" = Windows ]; then
             # Link statically so the .exe needs no OpenSSL or MinGW DLLs
-            export LDFLAGS="-static-libstdc++ -static -lcrypto -lws2_32 -lcrypt32"
+            export MAKE_LDFLAGS="-static-libstdc++ -static -lcrypto -lws2_32 -lcrypt32 -lbcrypt"
           fi
           ./scripts/build-internal.sh
 

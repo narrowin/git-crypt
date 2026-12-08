@@ -342,7 +342,15 @@ if [ "$OS" = "Darwin" ]; then
 fi
 
 make clean
-make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"
+JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"
+if [ -n "${MAKE_LDFLAGS:-}" ]; then
+    # Replace the Makefile's link flags entirely (the Makefile appends
+    # -lcrypto to LDFLAGS from the environment, which breaks static link
+    # order on Windows)
+    make -j"$JOBS" "LDFLAGS=$MAKE_LDFLAGS"
+else
+    make -j"$JOBS"
+fi
 
 echo "    build OK"
 
