@@ -210,6 +210,20 @@ done < "$PR_FILE"
 
 echo "==> Applying fork patches..."
 
+# Multi-line code changes live as patch files in patches/, applied in name
+# order. Each one becomes its own commit on the integration branch.
+for patch_file in "$REPO_ROOT"/patches/*.patch; do
+    [ -e "$patch_file" ] || continue
+    patch_name="$(basename "$patch_file" .patch)"
+    if ! git apply --index "$patch_file"; then
+        echo "error: patch $patch_name does not apply" >&2
+        echo "  Refresh it against the merged PRs in prs.txt" >&2
+        exit 1
+    fi
+    git commit -q -m "narrowin: $patch_name"
+    echo "    $patch_name applied"
+done
+
 # Use 'cat' for textconv instead of 'git-crypt diff'.
 # Git applies the smudge filter (decrypt) before textconv, so the file is
 # already plaintext. 'git-crypt diff' is redundant and fails on some git versions.

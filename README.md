@@ -7,7 +7,7 @@ includes unmerged upstream pull requests we depend on:
 | PR | Description |
 |----|-------------|
 | [#311](https://github.com/AGWA/git-crypt/pull/311) | Fix handling small files (data integrity bug) |
-| [#222](https://github.com/AGWA/git-crypt/pull/222) | Fix multiple worktrees (use common git dir) |
+| [#334](https://github.com/AGWA/git-crypt/pull/334) | Fix linked worktrees (keys in the common git dir, same path as upstream) |
 | [#180](https://github.com/AGWA/git-crypt/pull/180) | Merge driver for secret files |
 | [#210](https://github.com/AGWA/git-crypt/pull/210) | Don't encrypt empty files, including existing repos with old keys |
 | [#332](https://github.com/AGWA/git-crypt/pull/332) | Fix textconv producing empty diffs on Linux |
@@ -44,22 +44,63 @@ git remote add upstream https://github.com/AGWA/git-crypt.git
 **Dependencies (build only):** C++ compiler, Make, OpenSSL dev headers, Git.
 The build script checks for these and prints install hints if anything is missing.
 
+To also test switching between an upstream binary and this build, point
+`GIT_CRYPT_UPSTREAM` at it, for example
+`GIT_CRYPT_UPSTREAM=/usr/bin/git-crypt ./scripts/build-internal.sh`.
+
 ### Switching from upstream git-crypt
 
-If you already have repos unlocked with upstream git-crypt, you must clear the
-old filter config before unlocking with this fork. Otherwise `git-crypt unlock`
-will fail with `clean filter 'git-crypt' failed`.
+This fork keeps keys in `.git/git-crypt`, where upstream git-crypt keeps them,
+so repos set up with upstream (for example the Debian/Ubuntu package) keep
+working after you install this binary ahead of it in `PATH`. No lock or config
+changes are needed.
 
-Run this **once per repo** that was previously unlocked with upstream:
+Run this **once per repo** to also pick up the merge driver and the `cat`
+textconv:
 
 ```sh
-git-crypt lock                                       # lock first if currently unlocked
-git config --remove-section filter.git-crypt         # remove stale smudge/clean filters
-git config --remove-section diff.git-crypt           # remove stale textconv filter
-git-crypt unlock                                     # unlock with the new binary
+git status                   # commit any empty git-crypt file shown as modified (see below)
+git-crypt unlock             # or: git-crypt unlock /path/to/key
 ```
 
-After that, lock/unlock works normally.
+`git-crypt unlock` needs a clean working tree. It works on a repo that is
+already unlocked and rewrites the filter config to point at this binary.
+
+If the repo was set up by running git-crypt by absolute path (for example
+`/usr/bin/git-crypt unlock`), the filters keep running that binary until you
+run `git-crypt unlock` with this one. Check with:
+
+```sh
+git config --get-regexp '^filter\.git-crypt'
+```
+
+### Upgrading from v0.8.0-narrowin
+
+v0.8.0-narrowin kept keys in `.git/common/git-crypt` (from upstream PR #222),
+a path no other git-crypt version uses. That is why repos unlocked with
+upstream failed with `clean filter 'git-crypt' failed` after switching.
+
+This version moves the keys to `.git/git-crypt` the first time it runs in a
+repo. Nothing to do. If both locations hold keys, it moves the missing ones,
+drops identical duplicates and leaves differing keys in `.git/common/git-crypt`.
+
+After the move, v0.8.0-narrowin no longer finds the keys. If you need to go
+back to it, run `mkdir -p .git/common && mv .git/git-crypt .git/common/`.
+
+### Compatibility with upstream git-crypt
+
+Repos set up with upstream work with this fork, and upstream still finds the
+keys after this fork unlocks such a repo. One exception: a repo created with
+**this fork's** `git-crypt init` stores a key flag from PR #210 that marks
+empty files as unencrypted. Upstream releases (0.7.0, 0.8.0) refuse that key
+with:
+
+```text
+This repository contains a incompatible key file.  Please upgrade git-crypt.
+```
+
+This also applies to keys exported with `export-key` and to GPG-shared keys.
+Everyone who unlocks such a repo, including CI, needs this fork.
 
 ### Empty encrypted files
 

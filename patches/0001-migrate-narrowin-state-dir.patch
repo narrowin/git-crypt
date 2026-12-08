@@ -1,0 +1,114 @@
+narrowin: move keys from the v0.8.0-narrowin state directory
+
+v0.8.0-narrowin included upstream PR #222, which kept git-crypt's internal
+state in <git-common-dir>/common/git-crypt. No other git-crypt version uses
+that path. The fork now uses PR #334, which keeps the state in
+<git-common-dir>/git-crypt, the same path upstream uses in the main worktree.
+
+On first use, move keys from the old fork location to the standard one so
+repositories unlocked with v0.8.0-narrowin keep working. If both locations
+hold keys, move the missing ones, drop identical duplicates and keep keys
+that differ where they are.
+
+Applied by scripts/build-internal.sh after the PRs in prs.txt are merged.
+
+diff --git a/commands.cpp b/commands.cpp
+index 9c349f6..733b022 100644
+--- a/commands.cpp
++++ b/commands.cpp
+@@ -248,6 +248,80 @@ static void validate_key_name_or_throw (const char* key_name)
+ 	}
+ }
+ 
++static bool path_exists (const std::string& path)
++{
++	return access(path.c_str(), F_OK) == 0;
++}
++
++static bool read_whole_file (const std::string& path, std::string& contents)
++{
++	std::ifstream	in(path.c_str(), std::ios::binary);
++	if (!in) {
++		return false;
++	}
++	std::ostringstream	buf;
++	buf << in.rdbuf();
++	contents = buf.str();
++	return !in.bad();
++}
++
++// narrowin: v0.8.0-narrowin stored the internal state in
++// <git-common-dir>/common/git-crypt (from upstream PR #222).  Upstream
++// git-crypt uses <git-dir>/git-crypt, which in the main worktree is the same
++// as <git-common-dir>/git-crypt.  Move keys from the old fork location so that
++// this fork and upstream git-crypt find the same keys.
++static void migrate_narrowin_internal_state (const std::string& common_dir, const std::string& state_path)
++{
++	const std::string	legacy_parent(common_dir + "/common");
++	const std::string	legacy_state(legacy_parent + "/git-crypt");
++	const std::string	legacy_keys(legacy_state + "/keys");
++
++	if (!path_exists(legacy_state)) {
++		return;
++	}
++
++	if (!path_exists(state_path)) {
++		// Common case: move the whole directory atomically.  If a concurrent
++		// git-crypt process won the race, state_path now exists and we fall
++		// through to the per-key merge below.
++		if (util_rename(legacy_state.c_str(), state_path.c_str()) == 0) {
++			rmdir(legacy_parent.c_str());
++			return;
++		}
++		if (!path_exists(state_path)) {
++			throw System_error("rename", legacy_state, errno);
++		}
++	}
++
++	// Both locations exist, for example because an older git-crypt unlocked
++	// the repository after this fork did.  Move keys that are missing from the
++	// standard location and drop identical duplicates.  Keep differing keys
++	// where they are; the standard location wins.
++	const std::string	keys_path(state_path + "/keys");
++	if (path_exists(legacy_keys)) {
++		std::vector<std::string>	key_names(get_directory_contents(legacy_keys.c_str()));
++		for (std::vector<std::string>::const_iterator name(key_names.begin()); name != key_names.end(); ++name) {
++			const std::string	from(legacy_keys + "/" + *name);
++			const std::string	to(keys_path + "/" + *name);
++			if (!path_exists(to)) {
++				mkdir_parent(to);
++				if (util_rename(from.c_str(), to.c_str()) != 0 && !path_exists(to)) {
++					throw System_error("rename", from, errno);
++				}
++				continue;
++			}
++			std::string	from_contents;
++			std::string	to_contents;
++			if (read_whole_file(from, from_contents) && read_whole_file(to, to_contents) && from_contents == to_contents) {
++				remove_file(from);
++			}
++		}
++		rmdir(legacy_keys.c_str());
++	}
++	rmdir(legacy_state.c_str());
++	rmdir(legacy_parent.c_str());
++}
++
+ static std::string get_internal_state_path ()
+ {
+ 	// The git-crypt state directory (which holds the symmetric keys) lives in
+@@ -269,9 +343,11 @@ static std::string get_internal_state_path ()
+ 		throw Error("'git rev-parse --git-common-dir' failed - is this a Git repository?");
+ 	}
+ 
+-	std::string			path;
+-	std::getline(output, path);
+-	path += "/git-crypt";
++	std::string			common_dir;
++	std::getline(output, common_dir);
++	std::string			path(common_dir + "/git-crypt");
++
++	migrate_narrowin_internal_state(common_dir, path);
+ 
+ 	return path;
+ }
