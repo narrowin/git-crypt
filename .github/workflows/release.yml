@@ -56,6 +56,8 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
         with:
+          # Manual runs with a tag build that tag, like the release event does
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Install dependencies (Linux)
@@ -111,7 +113,8 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          version="$(./git-crypt --version | awk '{print $2}')"
+          # git-crypt prints its version on stderr
+          version="$(./git-crypt --version 2>&1 | awk '{print $2}')"
           if [ "v$version" != "$TAG" ]; then
             echo "error: binary reports $version but the release tag is $TAG" >&2
             echo "  Bump FORK_SUFFIX in scripts/build-internal.sh to match the tag" >&2
