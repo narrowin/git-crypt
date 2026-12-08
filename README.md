@@ -64,7 +64,8 @@ To also test switching between an upstream binary and this build, point
 
 Release binaries are built by GitHub Actions
 (`.github/workflows/release.yml`), which runs `scripts/build-internal.sh` and
-its smoke tests on Linux amd64, Linux arm64 and macOS arm64. The same workflow
+its smoke tests on Linux amd64, Linux arm64 and macOS arm64 (built on macOS 15
+for macOS 14 and newer). The same workflow
 runs on every pull request, without uploading anything.
 
 1. Bump `FORK_SUFFIX` in `scripts/build-internal.sh` (for example

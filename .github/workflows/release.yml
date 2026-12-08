@@ -34,7 +34,7 @@ jobs:
             asset: git-crypt-linux-amd64
           - os: ubuntu-22.04-arm
             asset: git-crypt-linux-arm64
-          - os: macos-14
+          - os: macos-15
             asset: git-crypt-darwin-arm64
     steps:
       - name: Check out
@@ -61,6 +61,9 @@ jobs:
           git remote add upstream https://github.com/AGWA/git-crypt.git
 
       - name: Build and run smoke tests
+        env:
+          # Run on macOS 14 and newer, not only the runner's macOS version
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             export GIT_CRYPT_UPSTREAM=/usr/bin/git-crypt
