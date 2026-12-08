@@ -26,17 +26,33 @@ jobs:
   build:
     name: Build ${{ matrix.asset }}
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        # Windows steps run in the MSYS2 MinGW shell, everything else in bash
+        shell: ${{ matrix.shell }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-22.04
             asset: git-crypt-linux-amd64
+            shell: bash
           - os: ubuntu-22.04-arm
             asset: git-crypt-linux-arm64
+            shell: bash
           - os: macos-15
             asset: git-crypt-darwin-arm64
+            shell: bash
+          - os: windows-2022
+            asset: git-crypt-windows-x86_64.exe
+            shell: msys2 {0}
     steps:
+      - name: Keep LF line endings (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # Git for Windows defaults to CRLF checkouts, which breaks the shell scripts
+        run: git config --global core.autocrlf false
+
       - name: Check out
         uses: actions/checkout@v4
         with:
@@ -48,6 +64,22 @@ jobs:
           sudo apt-get update
           # git-crypt: upstream binary for the "switch from upstream" smoke test
           sudo apt-get install -y g++ make libssl-dev git-crypt xxd
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          # Use the runner's Git for Windows: git-crypt.exe is a native program
+          # and needs Windows paths from git, which MSYS2's own git doesn't give
+          path-type: inherit
+          install: >-
+            make
+            diffutils
+            vim
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-pkgconf
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
@@ -68,6 +100,10 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             export GIT_CRYPT_UPSTREAM=/usr/bin/git-crypt
           fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Link statically so the .exe needs no OpenSSL or MinGW DLLs
+            export MAKE_LDFLAGS="-static-libstdc++ -static -lcrypto -lws2_32 -lcrypt32 -lbcrypt"
+          fi
           ./scripts/build-internal.sh
 
       - name: Check version matches release tag
@@ -84,11 +120,20 @@ jobs:
 
       - name: Package
         run: |
-          strip git-crypt
+          bin=git-crypt
+          [ "$RUNNER_OS" = Windows ] && bin=git-crypt.exe
+          strip "$bin"
           mkdir -p dist
-          mv git-crypt "dist/${{ matrix.asset }}"
+          mv "$bin" "dist/${{ matrix.asset }}"
           ./dist/${{ matrix.asset }} --version
-          if [ "$RUNNER_OS" = macOS ]; then
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Static build: only Windows system DLLs expected
+            ldd "dist/${{ matrix.asset }}"
+            if ldd "dist/${{ matrix.asset }}" | grep -vi '/c/windows/' | grep -q '=>'; then
+              echo "error: binary depends on non-system DLLs" >&2
+              exit 1
+            fi
+          elif [ "$RUNNER_OS" = macOS ]; then
             otool -L "dist/${{ matrix.asset }}"
             # README promises Homebrew openssl@3; fail if we linked another one
             otool -L "dist/${{ matrix.asset }}" | grep -q '/opt/homebrew/opt/openssl@3/'

@@ -33,12 +33,26 @@ chmod +x ~/.local/bin/git-crypt
 # git-crypt 0.8.0-narrowin.2
 ```
 
+On Windows (x86_64), in Git Bash:
+
+```sh
+mkdir -p ~/bin
+curl -L -o ~/bin/git-crypt.exe https://github.com/narrowin/git-crypt/releases/download/v0.8.0-narrowin.2/git-crypt-windows-x86_64.exe
+git-crypt --version
+```
+
 The binaries link OpenSSL 3 dynamically:
 
 - **macOS:** needs macOS 14 or newer and Homebrew's OpenSSL (`brew install openssl@3`).
 - **Linux:** built on Ubuntu 22.04, so it runs on Ubuntu 22.04, Debian 12 and
   newer. Needs `libcrypto.so.3` (`libssl3` on Debian/Ubuntu), which most
   systems already have.
+
+- **Windows:** statically linked, needs no DLLs beyond Windows itself.
+  Experimental: only tested by the CI smoke tests, not in daily use. As in
+  upstream, key files in `.git/git-crypt` get the default permissions of the
+  `.git` directory instead of owner-only access
+  ([upstream issue #335](https://github.com/AGWA/git-crypt/issues/335)).
 
 `SHA256SUMS` on the release page lists the checksums.
 
@@ -64,8 +78,8 @@ To also test switching between an upstream binary and this build, point
 
 Release binaries are built by GitHub Actions
 (`.github/workflows/release.yml`), which runs `scripts/build-internal.sh` and
-its smoke tests on Linux amd64, Linux arm64 and macOS arm64 (built on macOS 15
-for macOS 14 and newer). The same workflow
+its smoke tests on Linux amd64, Linux arm64, macOS arm64 (built on macOS 15
+for macOS 14 and newer) and Windows x86_64 (MSYS2/MinGW, static). The same workflow
 runs on every pull request, without uploading anything.
 
 1. Bump `FORK_SUFFIX` in `scripts/build-internal.sh` (for example
