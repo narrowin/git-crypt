@@ -20,14 +20,14 @@ Download a binary from [Releases](https://github.com/narrowin/git-crypt/releases
 mkdir -p ~/.local/bin
 
 # macOS (Apple Silicon)
-curl -L -o ~/.local/bin/git-crypt https://github.com/narrowin/git-crypt/releases/download/v0.8.0-narrowin/git-crypt-darwin-arm64
+curl -L -o ~/.local/bin/git-crypt https://github.com/narrowin/git-crypt/releases/download/v0.8.0-narrowin.2/git-crypt-darwin-arm64
 
 # Linux (amd64)
-curl -L -o ~/.local/bin/git-crypt https://github.com/narrowin/git-crypt/releases/download/v0.8.0-narrowin/git-crypt-linux-amd64
+curl -L -o ~/.local/bin/git-crypt https://github.com/narrowin/git-crypt/releases/download/v0.8.0-narrowin.2/git-crypt-linux-amd64
 
 chmod +x ~/.local/bin/git-crypt
 ~/.local/bin/git-crypt --version
-# git-crypt 0.8.0-narrowin
+# git-crypt 0.8.0-narrowin.2
 ```
 
 Or build from source:
