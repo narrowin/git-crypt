@@ -18,7 +18,7 @@ TAG_NAME=""
 WORKTREE_DIR=""
 INTEGRATION_BRANCH="internal"
 PR_LOG=""
-FORK_SUFFIX="narrowin"
+FORK_SUFFIX="narrowin.2"  # bump with each release; tag as v<upstream version>-<suffix>
 DISPLAY_VERSION=""
 
 # ── Argument parsing ──────────────────────────────────────────────────────────
