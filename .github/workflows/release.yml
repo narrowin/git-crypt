@@ -1,0 +1,174 @@
+# Build the fork's binaries with scripts/build-internal.sh (upstream master +
+# the PRs in prs.txt + patches/), run the smoke tests, and attach the binaries
+# to the GitHub release.
+#
+# - pull_request:       build and test only
+# - release published:  build, test, check the version matches the tag, upload
+# - workflow_dispatch:  build and test; upload too if a release tag is given
+
+name: Release binaries
+
+on:
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to upload the binaries to (leave empty to only build and test)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        # Windows steps run in the MSYS2 MinGW shell, everything else in bash
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            asset: git-crypt-linux-amd64
+            shell: bash
+          - os: ubuntu-22.04-arm
+            asset: git-crypt-linux-arm64
+            shell: bash
+          - os: macos-15
+            asset: git-crypt-darwin-arm64
+            shell: bash
+          - os: windows-2022
+            asset: git-crypt-windows-x86_64.exe
+            shell: msys2 {0}
+    steps:
+      - name: Keep LF line endings (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # Git for Windows defaults to CRLF checkouts, which breaks the shell scripts
+        run: git config --global core.autocrlf false
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # git-crypt: upstream binary for the "switch from upstream" smoke test
+          sudo apt-get install -y g++ make libssl-dev git-crypt xxd
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          # Use the runner's Git for Windows: git-crypt.exe is a native program
+          # and needs Windows paths from git, which MSYS2's own git doesn't give
+          path-type: inherit
+          install: >-
+            make
+            diffutils
+            vim
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-pkgconf
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install openssl@3
+
+      - name: Configure git
+        run: |
+          # build-internal.sh merges PRs and commits fork patches
+          git config --global user.name "narrowin release build"
+          git config --global user.email "release-build@users.noreply.github.com"
+          git remote add upstream https://github.com/AGWA/git-crypt.git
+
+      - name: Build and run smoke tests
+        env:
+          # Run on macOS 14 and newer, not only the runner's macOS version
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            export GIT_CRYPT_UPSTREAM=/usr/bin/git-crypt
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Link statically so the .exe needs no OpenSSL or MinGW DLLs
+            export MAKE_LDFLAGS="-static-libstdc++ -static -lcrypto -lws2_32 -lcrypt32 -lbcrypt"
+          fi
+          ./scripts/build-internal.sh
+
+      - name: Check version matches release tag
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          version="$(./git-crypt --version | awk '{print $2}')"
+          if [ "v$version" != "$TAG" ]; then
+            echo "error: binary reports $version but the release tag is $TAG" >&2
+            echo "  Bump FORK_SUFFIX in scripts/build-internal.sh to match the tag" >&2
+            exit 1
+          fi
+
+      - name: Package
+        run: |
+          bin=git-crypt
+          [ "$RUNNER_OS" = Windows ] && bin=git-crypt.exe
+          strip "$bin"
+          mkdir -p dist
+          mv "$bin" "dist/${{ matrix.asset }}"
+          ./dist/${{ matrix.asset }} --version
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Static build: only Windows system DLLs expected
+            ldd "dist/${{ matrix.asset }}"
+            if ldd "dist/${{ matrix.asset }}" | grep -vi '/c/windows/' | grep -q '=>'; then
+              echo "error: binary depends on non-system DLLs" >&2
+              exit 1
+            fi
+          elif [ "$RUNNER_OS" = macOS ]; then
+            otool -L "dist/${{ matrix.asset }}"
+            # README promises Homebrew openssl@3; fail if we linked another one
+            otool -L "dist/${{ matrix.asset }}" | grep -q '/opt/homebrew/opt/openssl@3/'
+            otool -l "dist/${{ matrix.asset }}" | grep -A4 LC_BUILD_VERSION
+          else
+            ldd "dist/${{ matrix.asset }}"
+            objdump -T "dist/${{ matrix.asset }}" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1
+          fi
+
+      - name: Store binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  upload:
+    name: Attach binaries to release
+    needs: build
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          chmod +x dist/*
+          (cd dist && sha256sum git-crypt-* > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

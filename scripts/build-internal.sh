@@ -60,6 +60,12 @@ trap cleanup EXIT
 echo "==> Checking dependencies..."
 
 OS="$(uname -s)"
+
+# MSYS2/MinGW builds produce git-crypt.exe
+EXE=""
+case "$OS" in
+    MINGW*|MSYS*) EXE=".exe" ;;
+esac
 MISSING=""
 
 # Git
@@ -88,7 +94,7 @@ fi
 OPENSSL_FOUND=false
 if [ "$OS" = "Darwin" ]; then
     if command -v brew >/dev/null 2>&1; then
-        OPENSSL_PREFIX="$(brew --prefix openssl 2>/dev/null || true)"
+        OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || true)"
         if [ -n "$OPENSSL_PREFIX" ] && [ -d "$OPENSSL_PREFIX/include/openssl" ]; then
             OPENSSL_FOUND=true
         fi
@@ -110,7 +116,7 @@ if [ -n "$MISSING" ]; then
     if [ "$OS" = "Darwin" ]; then
         echo "  macOS install hints:" >&2
         echo "    xcode-select --install          # C++ compiler + make" >&2
-        echo "    brew install openssl             # OpenSSL dev headers" >&2
+        echo "    brew install openssl@3           # OpenSSL 3 dev headers" >&2
         echo "    brew install git                 # Git (or use Xcode's)" >&2
     else
         echo "  Debian/Ubuntu install hints:" >&2
@@ -327,14 +333,24 @@ INTEGRATION_SHA="$(git rev-parse HEAD)"
 
 echo "==> Building..."
 if [ "$OS" = "Darwin" ]; then
-    OPENSSL_PREFIX="$(brew --prefix openssl)"
+    # Link OpenSSL 3 explicitly: Homebrew's plain "openssl" is OpenSSL 4 now,
+    # and release binaries must need the same library as before (openssl@3).
+    OPENSSL_PREFIX="$(brew --prefix openssl@3)"
     export CXXFLAGS="-I${OPENSSL_PREFIX}/include ${CXXFLAGS:-}"
     export LDFLAGS="-L${OPENSSL_PREFIX}/lib ${LDFLAGS:-}"
     echo "    macOS: using OpenSSL from $OPENSSL_PREFIX"
 fi
 
 make clean
-make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"
+JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"
+if [ -n "${MAKE_LDFLAGS:-}" ]; then
+    # Replace the Makefile's link flags entirely (the Makefile appends
+    # -lcrypto to LDFLAGS from the environment, which breaks static link
+    # order on Windows)
+    make -j"$JOBS" "LDFLAGS=$MAKE_LDFLAGS"
+else
+    make -j"$JOBS"
+fi
 
 echo "    build OK"
 
@@ -348,7 +364,7 @@ if [ ! -f "$SCRIPT_DIR/smoke-test.sh" ]; then
 fi
 
 # Run from / to prevent git context leaking from the build worktree
-if ! (cd / && bash "$SCRIPT_DIR/smoke-test.sh" "$WORKTREE_DIR/git-crypt"); then
+if ! (cd / && bash "$SCRIPT_DIR/smoke-test.sh" "$WORKTREE_DIR/git-crypt$EXE"); then
     echo "" >&2
     echo "error: smoke tests failed — not proceeding" >&2
     exit 1
@@ -358,9 +374,9 @@ echo "    smoke tests passed"
 
 # ── Step 8: Copy binary out ──────────────────────────────────────────────────
 
-echo "==> Copying binary to $REPO_ROOT/git-crypt..."
-cp "$WORKTREE_DIR/git-crypt" "$REPO_ROOT/git-crypt"
-chmod +x "$REPO_ROOT/git-crypt"
+echo "==> Copying binary to $REPO_ROOT/git-crypt$EXE..."
+cp "$WORKTREE_DIR/git-crypt$EXE" "$REPO_ROOT/git-crypt$EXE"
+chmod +x "$REPO_ROOT/git-crypt$EXE"
 
 # ── Step 9: Clean up (handled by trap) ────────────────────────────────────────
 
@@ -373,7 +389,7 @@ if [ -n "$TAG_NAME" ]; then
 fi
 
 echo ""
-echo "==> Done. Binary at: $REPO_ROOT/git-crypt"
+echo "==> Done. Binary at: $REPO_ROOT/git-crypt$EXE"
 echo "    Build provenance:"
 echo "    upstream/master: $UPSTREAM_SHA"
 echo "$PR_LOG"
