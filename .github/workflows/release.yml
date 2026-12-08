@@ -90,6 +90,8 @@ jobs:
           ./dist/${{ matrix.asset }} --version
           if [ "$RUNNER_OS" = macOS ]; then
             otool -L "dist/${{ matrix.asset }}"
+            # README promises Homebrew openssl@3; fail if we linked another one
+            otool -L "dist/${{ matrix.asset }}" | grep -q '/opt/homebrew/opt/openssl@3/'
             otool -l "dist/${{ matrix.asset }}" | grep -A4 LC_BUILD_VERSION
           else
             ldd "dist/${{ matrix.asset }}"

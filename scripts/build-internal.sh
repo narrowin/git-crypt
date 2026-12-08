@@ -88,7 +88,7 @@ fi
 OPENSSL_FOUND=false
 if [ "$OS" = "Darwin" ]; then
     if command -v brew >/dev/null 2>&1; then
-        OPENSSL_PREFIX="$(brew --prefix openssl 2>/dev/null || true)"
+        OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || true)"
         if [ -n "$OPENSSL_PREFIX" ] && [ -d "$OPENSSL_PREFIX/include/openssl" ]; then
             OPENSSL_FOUND=true
         fi
@@ -110,7 +110,7 @@ if [ -n "$MISSING" ]; then
     if [ "$OS" = "Darwin" ]; then
         echo "  macOS install hints:" >&2
         echo "    xcode-select --install          # C++ compiler + make" >&2
-        echo "    brew install openssl             # OpenSSL dev headers" >&2
+        echo "    brew install openssl@3           # OpenSSL 3 dev headers" >&2
         echo "    brew install git                 # Git (or use Xcode's)" >&2
     else
         echo "  Debian/Ubuntu install hints:" >&2
@@ -327,7 +327,9 @@ INTEGRATION_SHA="$(git rev-parse HEAD)"
 
 echo "==> Building..."
 if [ "$OS" = "Darwin" ]; then
-    OPENSSL_PREFIX="$(brew --prefix openssl)"
+    # Link OpenSSL 3 explicitly: Homebrew's plain "openssl" is OpenSSL 4 now,
+    # and release binaries must need the same library as before (openssl@3).
+    OPENSSL_PREFIX="$(brew --prefix openssl@3)"
     export CXXFLAGS="-I${OPENSSL_PREFIX}/include ${CXXFLAGS:-}"
     export LDFLAGS="-L${OPENSSL_PREFIX}/lib ${LDFLAGS:-}"
     echo "    macOS: using OpenSSL from $OPENSSL_PREFIX"
